@@ -4,6 +4,6 @@
   "entry": "Invoke-NoticerScheduledTasksWatcher",
   "reads": "Get-ScheduledTask and Get-ScheduledTaskInfo: State, LastRunTime, LastTaskResult, NextRunTime, NumberOfMissedRuns",
   "claim": "Task {name} runs when it is meant to and finishes with result 0",
-  "sends": ["client", "workflow", "count (1 = enabled, result 0, no new missed runs, not overdue; 0 = not)", "record_id (reason: ok, disabled, result code, new missed runs, overdue)", "expected_min (1)", "expected_max (1)", "expected_every_minutes"],
+  "sends": ["client", "workflow", "count (1 = enabled, result 0, no new missed runs, not overdue; 0 = not)", "record_id (reason: ok, disabled, result code, new missed runs, overdue)", "expected_min (1)", "expected_max (1)"],
   "never_sends": ["task actions", "command lines", "arguments", "user names"]
 }

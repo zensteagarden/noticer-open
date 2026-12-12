@@ -7,7 +7,6 @@ function Invoke-NoticerScheduledTasksWatcher {
         $Previous = @{}
     )
     $client = [string](Get-NoticerProp -Object $Config -Name 'client')
-    $every = [int](Get-NoticerProp -Object $Config -Name 'send_every_minutes' -Default 60)
     $plain = [bool](Get-NoticerProp -Object $Config -Name 'plain_names' -Default $true)
     $settings = Get-NoticerProp -Object (Get-NoticerProp -Object $Config -Name 'watchers') -Name 'scheduled-tasks'
     $wanted = @(Get-NoticerProp -Object $settings -Name 'tasks' -Default @())
@@ -42,11 +41,11 @@ function Invoke-NoticerScheduledTasksWatcher {
         $missed = [int]$info.NumberOfMissedRuns
         $enabled = ([string]$task.State -ne 'Disabled')
         $lastRun = ''
-        if ($info.LastRunTime -and $info.LastRunTime.Year -gt 2000) { $lastRun = $info.LastRunTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
+        if ($info.LastRunTime -and $info.LastRunTime.Year -gt 2000) { $lastRun = $info.LastRunTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture) }
         $nextRun = ''
         $overdue = $false
         if ($info.NextRunTime -and $info.NextRunTime.Year -gt 2000) {
-            $nextRun = $info.NextRunTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            $nextRun = $info.NextRunTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
             if ($enabled -and $info.NextRunTime -lt $now.AddMinutes(-1 * $graceMinutes)) { $overdue = $true }
         }
 
@@ -92,7 +91,6 @@ function Invoke-NoticerScheduledTasksWatcher {
             record_id              = (ConvertTo-NoticerId -Text ($reasons -join '.'))
             expected_min           = 1
             expected_max           = 1
-            expected_every_minutes = $every
         }
         $out += New-NoticerObservation -Watcher 'scheduled-tasks' -SubjectKey $key -Label $label -Claimed $claimed -Facts $facts -Body $body
     }

@@ -5,7 +5,6 @@ function Invoke-NoticerDiskSpaceWatcher {
         [Parameter(Mandatory = $true)]$Config
     )
     $client = [string](Get-NoticerProp -Object $Config -Name 'client')
-    $every = [int](Get-NoticerProp -Object $Config -Name 'send_every_minutes' -Default 60)
     $settings = Get-NoticerProp -Object (Get-NoticerProp -Object $Config -Name 'watchers') -Name 'disk-space'
     $threshold = [int](Get-NoticerProp -Object $settings -Name 'threshold_pct' -Default 10)
     $wanted = @(Get-NoticerProp -Object $settings -Name 'drives' -Default @('C'))
@@ -34,7 +33,6 @@ function Invoke-NoticerDiskSpaceWatcher {
             count                  = [int][math]::Floor($d.free_pct)
             expected_min           = $threshold
             expected_max           = 100
-            expected_every_minutes = $every
         }
         $out += New-NoticerObservation -Watcher 'disk-space' -SubjectKey ('disk:' + $letter) -Label $label -Claimed $claimed -Facts $facts -Body $body
     }

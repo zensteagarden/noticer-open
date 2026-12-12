@@ -37,7 +37,14 @@ function Get-DryRunConfig {
 
 # One run at a time.
 $mutex = New-Object System.Threading.Mutex($false, 'Local\NoticerWatcherRun')
-if (-not $mutex.WaitOne(0)) {
+$gotMutex = $false
+try {
+    $gotMutex = $mutex.WaitOne(0)
+} catch [System.Threading.AbandonedMutexException] {
+    # An earlier run ended without letting go (sign out, crash). We own it now.
+    $gotMutex = $true
+}
+if (-not $gotMutex) {
     Write-Output 'Another Noticer run is still going. Skipping this one.'
     exit 0
 }
@@ -52,7 +59,10 @@ try {
         $config = Get-DryRunConfig
     }
 
-    $state = Read-NoticerJsonFile -Path (Get-NoticerStatePath)
+    Set-NoticerSalt -Salt ([string](Get-NoticerProp -Object $config -Name 'fingerprint_salt' -Default ''))
+    $state = $null
+    if (-not $DryRun) { $state = Read-NoticerJsonFile -Path (Get-NoticerStatePath) -SetAsideIfBad }
+    else { try { $state = Read-NoticerJsonFile -Path (Get-NoticerStatePath) } catch { $state = $null } }
     $subjects = @{}
     if ($null -ne $state) {
         $s = Get-NoticerProp -Object $state -Name 'subjects'
@@ -61,16 +71,21 @@ try {
         }
     }
     $previousFacts = @{}
-    foreach ($k in $subjects.Keys) { $previousFacts[$k] = Get-NoticerProp -Object $subjects[$k] -Name 'facts' }
+    foreach ($k in $subjects.Keys) {
+        # Compare against the facts the intake last received, so a change that failed to send is not lost.
+        $pf = Get-NoticerProp -Object $subjects[$k] -Name 'last_sent_facts'
+        if ($null -eq $pf) { $pf = Get-NoticerProp -Object $subjects[$k] -Name 'facts' }
+        $previousFacts[$k] = $pf
+    }
 
     $observations = @()
     foreach ($name in $names) {
         $settings = Get-NoticerProp -Object (Get-NoticerProp -Object $config -Name 'watchers') -Name $name
         if ($null -eq $settings -or -not [bool](Get-NoticerProp -Object $settings -Name 'enabled' -Default $true)) { continue }
-        $manifest = Read-NoticerJsonFile -Path (Join-Path $watcherDir ($name + '.json'))
-        . (Join-Path $watcherDir ($name + '.ps1'))
-        $entry = [string]$manifest.entry
         try {
+            $manifest = Read-NoticerJsonFile -Path (Join-Path $watcherDir ($name + '.json'))
+            . (Join-Path $watcherDir ($name + '.ps1'))
+            $entry = [string]$manifest.entry
             if ($name -eq 'scheduled-tasks') {
                 $observations += @(& $entry -Config $config -Previous $previousFacts)
             } else {
@@ -106,6 +121,8 @@ try {
         if ($null -ne $o.body) { $bodyJson = ($o.body | ConvertTo-Json -Depth 4 -Compress) }
         $prevBody = [string](Get-NoticerProp -Object $prev -Name 'last_body' -Default '')
         $prevReason = [string](Get-NoticerProp -Object $prev -Name 'last_no_evidence' -Default '')
+        $prevError = [string](Get-NoticerProp -Object $prev -Name 'last_error' -Default '')
+        $prevSentFacts = Get-NoticerProp -Object $prev -Name 'last_sent_facts'
         $lastSent = Get-NoticerProp -Object $prev -Name 'last_sent_at'
         $due = $true
         if ($lastSent) {
@@ -121,6 +138,7 @@ try {
             claimed      = $o.claimed
             facts        = $o.facts
             verdict      = 'INCONCLUSIVE'
+            verdict_from = 'local: no receipt'
             finding      = ''
             note         = ''
             receipt_id   = ''
@@ -131,7 +149,9 @@ try {
             facts            = $o.facts
             last_body        = $prevBody
             last_sent_at     = $lastSent
+            last_sent_facts  = $prevSentFacts
             last_no_evidence = ''
+            last_error       = ''
             checked_at       = $o.observed_at
         }
 
@@ -145,12 +165,14 @@ try {
         } elseif ($bodyJson -ne $prevBody -or $due) {
             if (-not $url -or -not $apiKey) {
                 $row.note = 'Not sent: setup has no intake address or API key.'
-                Add-NoticerLedgerRow -Row $row
+                $newState.last_error = $row.note
+                if ($prevError -ne $row.note) { Add-NoticerLedgerRow -Row $row }
             } else {
                 $res = Send-NoticerClaim -Url $url -ApiKey $apiKey -Body $o.body
                 if ($res.ok) {
                     $d = $res.data
-                    $v = [string](Get-NoticerProp -Object $d -Name 'verdict' -Default 'INCONCLUSIVE')
+                    $v = ([string](Get-NoticerProp -Object $d -Name 'verdict' -Default 'INCONCLUSIVE')).ToUpperInvariant()
+                    $row.verdict_from = 'intake'
                     if (@('PROVED', 'DISPROVED', 'INCONCLUSIVE') -notcontains $v) { $v = 'INCONCLUSIVE' }
                     $row.verdict = $v
                     $row.finding = [string](Get-NoticerProp -Object $d -Name 'finding' -Default '')
@@ -158,24 +180,28 @@ try {
                     $row.receipt_url = [string](Get-NoticerProp -Object $d -Name 'receipt_url' -Default '')
                     $row.proof_url = [string](Get-NoticerProp -Object $d -Name 'proof_url' -Default '')
                     $newState.last_body = $bodyJson
-                    $newState.last_sent_at = $now.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                    $newState.last_sent_facts = $o.facts
+                    $newState.last_sent_at = $now.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
                 } else {
-                    $row.note = 'Not sent: the intake answered ' + $res.status + ': ' + $res.error
+                    if ($res.status -eq 0) { $row.note = 'Not sent: the intake could not be reached: ' + $res.error }
+                    else { $row.note = 'Not accepted: the intake answered ' + $res.status + ': ' + $res.error }
+                    $newState.last_error = $row.note
                     Write-NoticerLog -Message ($o.label + ': ' + $row.note)
                 }
-                Add-NoticerLedgerRow -Row $row
+                # A failure is shown once until it changes; it is retried on every run.
+                if ($res.ok -or $prevError -ne $row.note) { Add-NoticerLedgerRow -Row $row }
             }
         }
         $subjects[$o.subject] = $newState
     }
 
-    $stateOut = [ordered]@{ updated_at = $now.ToString('yyyy-MM-ddTHH:mm:ssZ'); subjects = $subjects }
+    $stateOut = [ordered]@{ updated_at = $now.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture); subjects = $subjects }
     Write-NoticerJsonFile -Path (Get-NoticerStatePath) -Value $stateOut
     [void](Write-NoticerLedgerHtml)
 } catch {
     if (-not $DryRun) { Write-NoticerLog -Message ('Run failed: ' + $_.Exception.Message) }
     throw
 } finally {
-    $mutex.ReleaseMutex()
+    if ($gotMutex) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
 }

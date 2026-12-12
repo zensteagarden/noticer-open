@@ -21,14 +21,46 @@ function Get-NoticerSha256 {
     return ('sha256:' + (($bytes | ForEach-Object { $_.ToString('x2') }) -join ''))
 }
 
+$script:NoticerSalt = ''
+
+function Set-NoticerSalt {
+    # Random per-install secret from config.json. Fingerprints sent to the intake use it, so a
+    # fingerprint cannot be matched to a path by guessing common folder names.
+    param([AllowEmptyString()][string]$Salt)
+    $script:NoticerSalt = [string]$Salt
+}
+
+function New-NoticerSalt {
+    $bytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
 function Get-NoticerShortId {
     # First 12 hex characters of the fingerprint: enough to tell subjects apart in a label.
+    # With a salt (after setup) this is an HMAC-SHA256, otherwise a plain SHA-256.
     param([Parameter(Mandatory = $true)][string]$Text)
-    return (Get-NoticerSha256 -Text $Text).Substring(7, 12)
+    if (-not $script:NoticerSalt) { return (Get-NoticerSha256 -Text $Text).Substring(7, 12) }
+    $hmac = New-Object System.Security.Cryptography.HMACSHA256
+    $hmac.Key = [System.Text.Encoding]::UTF8.GetBytes($script:NoticerSalt)
+    try { $bytes = $hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Text)) } finally { $hmac.Dispose() }
+    return ((($bytes | ForEach-Object { $_.ToString('x2') }) -join '')).Substring(0, 12)
+}
+
+function Remove-NoticerPrivateBits {
+    # Takes Windows account ids (S-1-5-...), GUIDs and the Windows user name out of a name.
+    param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text)
+    $t = [regex]::Replace($Text, 'S-1-\d+(-\d+)+', ' ')
+    $t = [regex]::Replace($t, '\{?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}?', ' ')
+    if ($env:USERNAME -and $env:USERNAME.Length -ge 3) {
+        $t = [regex]::Replace($t, [regex]::Escape($env:USERNAME), ' ', 'IgnoreCase')
+    }
+    return $t
 }
 
 function Get-NoticerNowUtc {
-    return [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    return [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
 }
 
 function ConvertTo-NoticerLabel {
@@ -58,7 +90,7 @@ function Get-NoticerSubjectLabel {
         [Parameter(Mandatory = $true)][string]$Key,
         [bool]$PlainNames = $true
     )
-    if ($PlainNames) { return (ConvertTo-NoticerLabel -Text ($Prefix + ' ' + $Name)) }
+    if ($PlainNames) { return (ConvertTo-NoticerLabel -Text ($Prefix + ' ' + (Remove-NoticerPrivateBits -Text $Name))) }
     return (ConvertTo-NoticerLabel -Text ($Prefix + ' ' + (Get-NoticerShortId -Text $Key)))
 }
 
@@ -87,11 +119,17 @@ function New-NoticerObservation {
 }
 
 function Read-NoticerJsonFile {
-    param([Parameter(Mandatory = $true)][string]$Path)
+    param([Parameter(Mandatory = $true)][string]$Path, [switch]$SetAsideIfBad)
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
     $raw = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
     if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
-    return ($raw | ConvertFrom-Json)
+    try {
+        return ($raw | ConvertFrom-Json)
+    } catch {
+        # A damaged file is kept aside as .bad so the next run starts clean instead of failing forever.
+        if ($SetAsideIfBad) { Move-Item -LiteralPath $Path -Destination ($Path + '.bad') -Force -ErrorAction SilentlyContinue; return $null }
+        throw
+    }
 }
 
 function Write-NoticerJsonFile {
@@ -104,7 +142,7 @@ function Write-NoticerJsonFile {
     $json = $Value | ConvertTo-Json -Depth 8
     $tmp = $Path + '.tmp'
     [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
-    Move-Item -LiteralPath $tmp -Destination $Path -Force
+    Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop
 }
 
 function Get-NoticerProp {
@@ -177,30 +215,71 @@ function Find-NoticerGitRepos {
 
 # ---------------------------------------------------------------- git (read only)
 
+$script:NoticerGitExe = $null
+
+function Get-NoticerGitExe {
+    # Finds git.exe once. Returns $null when git is not installed or not on PATH.
+    if ($null -eq $script:NoticerGitExe) {
+        $cmd = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cmd) { $script:NoticerGitExe = $cmd.Source } else { $script:NoticerGitExe = '' }
+    }
+    if ($script:NoticerGitExe) { return $script:NoticerGitExe }
+    return $null
+}
+
+function ConvertTo-NoticerArg {
+    # Quote one command line argument the way Windows programs read it.
+    param([string]$Value)
+    if ($Value -notmatch '[\s"]' -and $Value.Length -gt 0) { return $Value }
+    $v = $Value -replace '(\\*)"', '$1$1\"'
+    $v = $v -replace '(\\+)$', '$1$1'
+    return '"' + $v + '"'
+}
+
 function Invoke-NoticerGit {
-    # Runs git read only, no prompts, no optional locks. Returns @{ ok; out }.
+    # Runs git read only: no prompts (HTTPS or SSH), no optional locks, killed after TimeoutSec.
+    # Returns @{ ok; out }.
     param(
         [Parameter(Mandatory = $true)][string]$Repo,
-        [Parameter(Mandatory = $true)][string[]]$GitArgs
+        [Parameter(Mandatory = $true)][string[]]$GitArgs,
+        [int]$TimeoutSec = 60
     )
-    $oldPrompt = $env:GIT_TERMINAL_PROMPT
-    $oldGcm = $env:GCM_INTERACTIVE
-    $oldPref = $ErrorActionPreference
-    $env:GIT_TERMINAL_PROMPT = '0'
-    $env:GCM_INTERACTIVE = 'never'
-    $ErrorActionPreference = 'Continue'
-    try {
-        $all = @('--no-optional-locks', '-c', 'credential.interactive=false', '-C', $Repo) + $GitArgs
-        $out = & git @all 2>$null
-        $code = $LASTEXITCODE
-    } finally {
-        $env:GIT_TERMINAL_PROMPT = $oldPrompt
-        $env:GCM_INTERACTIVE = $oldGcm
-        $ErrorActionPreference = $oldPref
+    $exe = Get-NoticerGitExe
+    if ($null -eq $exe) { return @{ ok = $false; out = 'git not found' } }
+    $all = @('--no-optional-locks', '-c', 'credential.interactive=false', '-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=30', '-C', $Repo) + $GitArgs
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = (($all | ForEach-Object { ConvertTo-NoticerArg -Value ([string]$_) }) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.RedirectStandardInput = $true
+    $psi.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
+    $psi.EnvironmentVariables['GCM_INTERACTIVE'] = 'never'
+    if (-not $psi.EnvironmentVariables['GIT_SSH_COMMAND']) {
+        $psi.EnvironmentVariables['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes -o ConnectTimeout=15'
     }
-    $text = ''
-    if ($null -ne $out) { $text = ((@($out) | ForEach-Object { [string]$_ }) -join "`n").Trim() }
-    return @{ ok = ($code -eq 0); out = $text }
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    try {
+        [void]$proc.Start()
+        $proc.StandardInput.Close()
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
+            try { $proc.Kill() } catch { }
+            return @{ ok = $false; out = 'git timed out' }
+        }
+        $proc.WaitForExit()
+        $text = ([string]$outTask.Result).Trim()
+        [void]$errTask.Result
+        return @{ ok = ($proc.ExitCode -eq 0); out = $text }
+    } catch {
+        return @{ ok = $false; out = 'git could not start' }
+    } finally {
+        $proc.Dispose()
+    }
 }
 
 # ---------------------------------------------------------------- config, state, key
@@ -248,7 +327,7 @@ function Send-NoticerClaim {
     $json = $Body | ConvertTo-Json -Depth 4 -Compress
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
     try {
-        $resp = Invoke-RestMethod -Method Post -Uri $Url -Body $bytes -ContentType 'application/json; charset=utf-8' -Headers @{ Authorization = ('Bearer ' + $ApiKey) } -TimeoutSec 30 -ErrorAction Stop
+        $resp = Invoke-RestMethod -UseBasicParsing -Method Post -Uri $Url -Body $bytes -ContentType 'application/json; charset=utf-8' -Headers @{ Authorization = ('Bearer ' + $ApiKey) } -TimeoutSec 30 -ErrorAction Stop
         return @{ ok = $true; status = 200; data = $resp; error = '' }
     } catch {
         $status = 0
@@ -257,10 +336,11 @@ function Send-NoticerClaim {
         if ($_.Exception -is [System.Net.WebException]) { $webResp = $_.Exception.Response }
         if ($null -ne $webResp) {
             try { $status = [int]$webResp.StatusCode } catch { $status = 0 }
+        }
+        $text = ''
+        if ($_.ErrorDetails -and $_.ErrorDetails.Message) { $text = [string]$_.ErrorDetails.Message }
+        if ($text) {
             try {
-                $reader = New-Object System.IO.StreamReader($webResp.GetResponseStream())
-                $text = $reader.ReadToEnd()
-                $reader.Dispose()
                 $parsed = $text | ConvertFrom-Json
                 $err = Get-NoticerProp -Object $parsed -Name 'error'
                 if ($err) { $message = [string]$err }
@@ -339,6 +419,7 @@ function Write-NoticerLedgerHtml {
         [void]$body.Append('<div class="found"><b>Found:</b> ' + (ConvertTo-NoticerHtml $found) + '</div>')
         if ($note) { [void]$body.Append('<div class="note">' + (ConvertTo-NoticerHtml $note) + '</div>') }
         if ($link) { [void]$body.Append('<div class="link">' + $link + '</div>') }
+        elseif ([string](Get-NoticerProp -Object $r -Name 'verdict_from' -Default '') -ne 'intake') { [void]$body.Append('<div class="note">No receipt. The intake did not check this one.</div>') }
         [void]$body.Append('</li>')
     }
     if ($rows.Count -eq 0) { [void]$body.Append('<li class="empty">No checks yet.</li>') }

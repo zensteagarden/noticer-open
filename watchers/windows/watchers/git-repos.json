@@ -4,6 +4,6 @@
   "entry": "Invoke-NoticerGitReposWatcher",
   "reads": "git rev-parse, git remote, git ls-remote --heads, git rev-list --count (read only, no fetch, no push, no prompts)",
   "claim": "Every commit on the current branch of {repo} is on its remote",
-  "sends": ["client", "workflow", "count (commits not on the remote)", "record_id (head:<12 hex of the commit> and a reason)", "expected_min (0)", "expected_max (0)", "expected_every_minutes"],
+  "sends": ["client", "workflow", "count (commits not on the remote)", "record_id (head:<12 hex of the commit> and a reason)", "expected_min (0)", "expected_max (0)"],
   "never_sends": ["file names", "file contents", "commit messages", "remote URLs"]
 }

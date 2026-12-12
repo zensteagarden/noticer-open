@@ -36,6 +36,21 @@ Import-Module (Join-Path $PSScriptRoot 'Noticer.Watch.psm1') -Force -DisableName
 $TaskName = 'Noticer Watcher'
 $interactive = [Environment]::UserInteractive -and -not $Install
 
+# powershell -File passes every value as text: turn '$false' into false and 'a,b' into two items.
+if ($PlainNames -is [string]) { $PlainNames = ($PlainNames -match '^\$?(true|1|yes)$') }
+function Split-NoticerList {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    $v = @($Value)
+    if ($v.Count -eq 1 -and ([string]$v[0]).Contains(',')) {
+        return @(([string]$v[0]).Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    }
+    return $v
+}
+$Drives = Split-NoticerList $Drives
+$Tasks = Split-NoticerList $Tasks
+$Repos = Split-NoticerList $Repos
+
 function Read-Choice {
     # One question, numbered answers, Enter picks the first (recommended) answer.
     param([string]$Question, [string[]]$Options)
@@ -223,10 +238,13 @@ foreach ($f in @('Noticer.Watch.psm1', 'run.ps1', 'hidden.vbs', 'uninstall.ps1',
 Copy-Item -Path (Join-Path $PSScriptRoot 'watchers\*') -Destination (Join-Path $installDir 'watchers') -Force
 
 # 2) Settings.
+$salt = New-NoticerSalt
+Set-NoticerSalt -Salt $salt
 $config = [ordered]@{
     version            = '0.1'
     client             = (Get-NoticerSubjectLabel -Prefix 'PC' -Name $env:COMPUTERNAME -Key ('pc:' + $env:COMPUTERNAME) -PlainNames $PlainNames)
     plain_names        = $PlainNames
+    fingerprint_salt   = $salt
     interval_minutes   = $IntervalMinutes
     send_every_minutes = [math]::Max($SendEveryMinutes, $IntervalMinutes)
     intake_url         = $IntakeUrl
@@ -241,8 +259,11 @@ Write-NoticerJsonFile -Path (Get-NoticerConfigPath) -Value $config
 
 # 3) The scheduled task.
 $vbs = Join-Path $installDir 'hidden.vbs'
-$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument ('"' + $vbs + '"')
-$trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(1)) -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes)
+$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument ('//B //NoLogo "' + $vbs + '"')
+# A daily trigger that repeats every N minutes for a full day. This pattern works on every
+# Windows 10 build; a one-time trigger with no end date does not behave the same on all builds.
+$trigger = New-ScheduledTaskTrigger -Daily -At ([DateTime]::Today)
+$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At ([DateTime]::Today) -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
 $principal = New-ScheduledTaskPrincipal -UserId ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'Noticer watcher: reads only, sends counts and fingerprints. Remove with uninstall.ps1.' -Force | Out-Null
@@ -251,7 +272,7 @@ Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $action -Trigge
 $check = Get-ScheduledTask -TaskName $TaskName -TaskPath '\'
 $rep = $check.Triggers[0].Repetition
 Write-Host ''
-Write-Host ('Installed. Task "' + $TaskName + '" repeats every ' + $rep.Interval + ' for ' + $(if ($rep.Duration) { $rep.Duration } else { 'no end' }) + '.') -ForegroundColor Green
+Write-Host ('Installed. Task "' + $TaskName + '" repeats every ' + $rep.Interval + ' for ' + $rep.Duration + ', starting again each day.') -ForegroundColor Green
 Write-Host ('Your ledger: ' + (Get-NoticerLedgerHtmlPath))
 
 # First run now, so the ledger has rows straight away.

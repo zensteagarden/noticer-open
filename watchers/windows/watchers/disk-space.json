@@ -4,6 +4,6 @@
   "entry": "Invoke-NoticerDiskSpaceWatcher",
   "reads": "Win32_LogicalDisk, local fixed drives (DriveType 3): FreeSpace and Size",
   "claim": "Drive {drive}: has at least {threshold} percent free",
-  "sends": ["client", "workflow", "count (whole percent free)", "expected_min (threshold)", "expected_max (100)", "expected_every_minutes"],
+  "sends": ["client", "workflow", "count (whole percent free)", "expected_min (threshold)", "expected_max (100)"],
   "never_sends": ["file names", "file contents", "folder paths"]
 }

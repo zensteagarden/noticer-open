@@ -6,7 +6,6 @@ function Invoke-NoticerGitReposWatcher {
         [Parameter(Mandatory = $true)]$Config
     )
     $client = [string](Get-NoticerProp -Object $Config -Name 'client')
-    $every = [int](Get-NoticerProp -Object $Config -Name 'send_every_minutes' -Default 60)
     $plain = [bool](Get-NoticerProp -Object $Config -Name 'plain_names' -Default $true)
     $settings = Get-NoticerProp -Object (Get-NoticerProp -Object $Config -Name 'watchers') -Name 'git-repos'
     $wanted = @(Get-NoticerProp -Object $settings -Name 'repos' -Default @())
@@ -95,7 +94,6 @@ function Invoke-NoticerGitReposWatcher {
             record_id              = (ConvertTo-NoticerId -Text ('head:' + $headSha.Substring(0, 12) + ':' + $reason))
             expected_min           = 0
             expected_max           = 0
-            expected_every_minutes = $every
         }
         $out += New-NoticerObservation -Watcher 'git-repos' -SubjectKey $key -Label $label -Claimed $claimed -Facts $facts -Body $body
     }

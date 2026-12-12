@@ -22,7 +22,7 @@ No new watcher is added until these three have produced real receipts.
 Only these fields, to the intake address you chose during setup:
 `client`, `workflow`, `count`, `record_id`, `expected_min`, `expected_max`.
 
-- `workflow` is a plain name (like `Disk C`) or a fingerprint (like `Task 3f9a1c02`). You choose.
+- `workflow` is a plain name (like `Disk C`) or a fingerprint (like `Task 3f9a1c02`). You choose. Plain names have Windows account ids, GUIDs and your user name removed. Fingerprints use a random secret made at setup, so they cannot be matched to a path by guessing.
 - `record_id` is a short reason code (like `ok`, `disabled`, `new-missed-4`, `head:1a2b3c4d5e6f:ahead`).
 - No file contents, no file lists, no task commands, no remote addresses, no user names.
 
@@ -47,7 +47,8 @@ Nothing until you type YES at the end of setup. Then:
 Windows PowerShell 5.1, which ships with Windows 10 and 11. Nothing to install.
 
 ```powershell
-# See what would be watched and sent. Writes nothing, sends nothing.
+# See what would be watched and sent. Writes nothing, sends nothing to the intake.
+# The git watcher does ask each repo's own remote which commits it has (read only, no sign-in prompts).
 powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -DryRun
 
 # List what can be watched, numbered. Changes nothing.
