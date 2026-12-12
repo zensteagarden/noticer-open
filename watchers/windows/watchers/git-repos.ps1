@@ -10,9 +10,35 @@ function Invoke-NoticerGitReposWatcher {
     $settings = Get-NoticerProp -Object (Get-NoticerProp -Object $Config -Name 'watchers') -Name 'git-repos'
     $wanted = @(Get-NoticerProp -Object $settings -Name 'repos' -Default @())
 
-    $out = @()
+    # Commits are named by their content, so two folders on the same commit share one fate:
+    # that commit is on a remote or it is not. Check each commit once, from a folder that has a
+    # remote when there is one, and list the other folders as copies.
+    $headOf = @{}
+    $copies = @{}
+    $firstFor = @{}
+    $withRemote = @()
+    $noRemote = @()
     foreach ($repo in $wanted) {
         $repo = [string]$repo
+        $h = Invoke-NoticerGit -Repo $repo -GitArgs @('rev-parse', '--verify', 'HEAD')
+        if ($h.ok -and $h.out -match '^[0-9a-f]{40,64}$') { $headOf[$repo] = $h.out }
+        $r = Invoke-NoticerGit -Repo $repo -GitArgs @('remote')
+        $rank = 1
+        if ($r.ok -and $r.out) { $rank = 0 }
+        if ($rank -eq 0) { $withRemote += $repo } else { $noRemote += $repo }
+    }
+    $ordered = @($withRemote + $noRemote)
+    foreach ($repo in $ordered) {
+        if (-not $headOf.ContainsKey($repo)) { continue }
+        $sha = $headOf[$repo]
+        if ($firstFor.ContainsKey($sha)) { $copies[$firstFor[$sha]] += @(Split-Path -Leaf $repo) }
+        else { $firstFor[$sha] = $repo; $copies[$repo] = @() }
+    }
+
+    $out = @()
+    foreach ($repo in $ordered) {
+        $repo = [string]$repo
+        if ($headOf.ContainsKey($repo) -and $firstFor[$headOf[$repo]] -ne $repo) { continue }
         $name = Split-Path -Leaf $repo
         $key = 'repo:' + $repo
         $label = Get-NoticerSubjectLabel -Prefix 'Repo' -Name ($name + ' on remote') -Key $key -PlainNames $plain
@@ -40,6 +66,11 @@ function Invoke-NoticerGitReposWatcher {
             remote_head   = ''
             not_on_remote = 0
             read_ok       = $true
+        }
+        $copyNames = @($copies[$repo])
+        if ($copyNames.Count -gt 0) {
+            $facts.same_commit_copies = $copyNames.Count
+            if ($plain) { $facts.copies = ($copyNames -join ', ') }
         }
         $reason = ''
         $count = 0

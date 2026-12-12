@@ -68,6 +68,13 @@ function Invoke-NoticerScheduledTasksWatcher {
             overdue         = $overdue
             read_ok         = $true
         }
+        if (-not $enabled) {
+            # Task Scheduler keeps counting misses and shows a next run for a turned off task.
+            # Neither means anything while it is off, so they are left out.
+            $facts.next_run = ''
+            $facts.missed_runs = $null
+            $facts.new_missed_runs = 0
+        }
 
         if ($enabled -and ($result -eq 0x41301 -or $result -eq 0x41303)) {
             $why = 'task is running now'
