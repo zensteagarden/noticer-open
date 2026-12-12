@@ -40,12 +40,14 @@ function Invoke-NoticerScheduledTasksWatcher {
         $code = '0x' + $result.ToString('X')
         $missed = [int]$info.NumberOfMissedRuns
         $enabled = ([string]$task.State -ne 'Disabled')
+        # Times are shown exactly as Task Scheduler gives them, in this PC's time with its offset
+        # (for example 11:53:53-06:00). No conversion, so nothing can shift them.
         $lastRun = ''
-        if ($info.LastRunTime -and $info.LastRunTime.Year -gt 2000) { $lastRun = $info.LastRunTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture) }
+        if ($info.LastRunTime -and $info.LastRunTime.Year -gt 2000) { $lastRun = $info.LastRunTime.ToString('yyyy-MM-ddTHH:mm:sszzz', [Globalization.CultureInfo]::InvariantCulture) }
         $nextRun = ''
         $overdue = $false
         if ($info.NextRunTime -and $info.NextRunTime.Year -gt 2000) {
-            $nextRun = $info.NextRunTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+            $nextRun = $info.NextRunTime.ToString('yyyy-MM-ddTHH:mm:sszzz', [Globalization.CultureInfo]::InvariantCulture)
             if ($enabled -and $info.NextRunTime -lt $now.AddMinutes(-1 * $graceMinutes)) { $overdue = $true }
         }
 
