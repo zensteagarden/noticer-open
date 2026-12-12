@@ -426,7 +426,7 @@ function Write-NoticerLedgerHtml {
         [void]$body.Append('<div class="found"><b>Found:</b> ' + (ConvertTo-NoticerHtml $found) + '</div>')
         if ($note) { [void]$body.Append('<div class="note">' + (ConvertTo-NoticerHtml $note) + '</div>') }
         if ($link) { [void]$body.Append('<div class="link">' + $link + '</div>') }
-        elseif (([string](Get-NoticerProp -Object $r -Name 'verdict_from' -Default '')).StartsWith('local') { [void]$body.Append('<div class="note">No receipt. The intake did not check this one.</div>') }
+        elseif (([string](Get-NoticerProp -Object $r -Name 'verdict_from' -Default '')).StartsWith('local')) { [void]$body.Append('<div class="note">No receipt. The intake did not check this one.</div>') }
         [void]$body.Append('</li>')
     }
     if ($rows.Count -eq 0) { [void]$body.Append('<li class="empty">No checks yet.</li>') }
