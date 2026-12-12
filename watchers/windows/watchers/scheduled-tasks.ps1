@@ -44,11 +44,25 @@ function Invoke-NoticerScheduledTasksWatcher {
         # (for example 11:53:53-06:00). No conversion, so nothing can shift them.
         $lastRun = ''
         if ($info.LastRunTime -and $info.LastRunTime.Year -gt 2000) { $lastRun = $info.LastRunTime.ToString('yyyy-MM-ddTHH:mm:sszzz', [Globalization.CultureInfo]::InvariantCulture) }
+        # A trigger with a random delay (OneDrive's update task uses up to 4 hours) makes Windows give
+        # a new next run time on every read. The delay is added to the grace, and the moving time is
+        # kept only in the local facts, never in what is sent, so it cannot raise a flag by itself.
+        $randomDelayMinutes = 0
+        foreach ($tr in @($task.Triggers)) {
+            $rd = ''
+            try { $rd = [string]$tr.RandomDelay } catch { $rd = '' }
+            if ($rd) {
+                try {
+                    $m = [System.Xml.XmlConvert]::ToTimeSpan($rd).TotalMinutes
+                    if ($m -gt $randomDelayMinutes) { $randomDelayMinutes = $m }
+                } catch { }
+            }
+        }
         $nextRun = ''
         $overdue = $false
         if ($info.NextRunTime -and $info.NextRunTime.Year -gt 2000) {
             $nextRun = $info.NextRunTime.ToString('yyyy-MM-ddTHH:mm:sszzz', [Globalization.CultureInfo]::InvariantCulture)
-            if ($enabled -and $info.NextRunTime -lt $now.AddMinutes(-1 * $graceMinutes)) { $overdue = $true }
+            if ($enabled -and $info.NextRunTime -lt $now.AddMinutes(-1 * ($graceMinutes + $randomDelayMinutes))) { $overdue = $true }
         }
 
         $subject = Get-NoticerSha256 -Text $key
@@ -70,6 +84,7 @@ function Invoke-NoticerScheduledTasksWatcher {
             overdue         = $overdue
             read_ok         = $true
         }
+        if ($randomDelayMinutes -gt 0) { $facts.random_delay_minutes = [int]$randomDelayMinutes }
         if (-not $enabled) {
             # Task Scheduler keeps counting misses and shows a next run for a turned off task.
             # Neither means anything while it is off, so they are left out.
