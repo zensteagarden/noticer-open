@@ -17,7 +17,7 @@ try {
     Import-Module (Join-Path $PSScriptRoot 'Noticer.Watch.psm1') -Force -DisableNameChecking
 } catch {
     # The module writes the log, so a failure here is written by hand, then the run stops.
-    $logDir = Join-Path $env:LOCALAPPDATA 'Noticer'
+    $logDir = Split-Path -Parent $PSScriptRoot
     if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
     [System.IO.File]::AppendAllText((Join-Path $logDir 'watcher.log'), ([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture) + ' Run failed to start: ' + $_.Exception.Message + "`r`n"))
     exit 1
@@ -26,7 +26,7 @@ try {
 $watcherDir = Join-Path $PSScriptRoot 'watchers'
 
 # Every normal run keeps a full record of its last run, with the time each step took, in
-# %LOCALAPPDATA%\Noticer\last-run.txt. It is overwritten each run and never leaves the PC.
+# %USERPROFILE%\Noticer\last-run.txt. It is overwritten each run and never leaves the PC.
 $runStart = [DateTime]::UtcNow
 $traceOn = $false
 if (-not $DryRun) {

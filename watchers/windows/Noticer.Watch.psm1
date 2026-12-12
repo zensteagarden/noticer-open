@@ -7,7 +7,10 @@ Set-StrictMode -Version 2
 $script:TaskName = 'Noticer Watcher'
 
 function Get-NoticerHome {
-    return (Join-Path $env:LOCALAPPDATA 'Noticer')
+    # %USERPROFILE%\Noticer, not AppData: an app installed as a Windows package (MSIX) that
+    # writes to AppData has its writes redirected into its own private copy, which Task
+    # Scheduler never sees. The user profile folder itself is not redirected.
+    return (Join-Path $env:USERPROFILE 'Noticer')
 }
 
 function Get-NoticerSha256 {

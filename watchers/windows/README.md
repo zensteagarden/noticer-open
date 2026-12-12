@@ -34,8 +34,8 @@ local INCONCLUSIVE row with the reason and sends nothing.
 
 Nothing until you type YES at the end of setup. Then:
 
-- `%LOCALAPPDATA%\Noticer\watcher\` a copy of these scripts
-- `%LOCALAPPDATA%\Noticer\` `config.json` (your API key encrypted for your Windows user with DPAPI),
+- `%USERPROFILE%\Noticer\watcher\` a copy of these scripts
+- `%USERPROFILE%\Noticer\` `config.json` (your API key encrypted for your Windows user with DPAPI),
   `state.json`, `ledger.jsonl`, `ledger.html`, `watcher.log`, and `last-run.txt` (a record of the last run, for troubleshooting)
 - one scheduled task, `Noticer Watcher`, that runs `run.ps1` in PowerShell every 15 or 60 minutes while you
   are signed in, with no window (on older Windows builds a window may show for a moment)
@@ -64,7 +64,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -UpdateFiles
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -UpdateTask
 
 # Remove everything.
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Noticer\watcher\uninstall.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\Noticer\watcher\uninstall.ps1"
 ```
 
 ## Example record (SYNTHETIC)

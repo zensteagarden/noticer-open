@@ -5,15 +5,16 @@
 #   uninstall.ps1 -KeepLedger
 #                          Removes the task and scripts but keeps ledger.jsonl and ledger.html.
 #
-# Removes: the scheduled task "Noticer Watcher" and the folder %LOCALAPPDATA%\Noticer.
-# It touches nothing else.
+# Removes: the scheduled task "Noticer Watcher" and the folder %USERPROFILE%\Noticer, plus
+# %LOCALAPPDATA%\Noticer if an older version left one there. It touches nothing else.
 
 [CmdletBinding()]
 param([switch]$Yes, [switch]$KeepLedger)
 
 $ErrorActionPreference = 'Stop'
 $TaskName = 'Noticer Watcher'
-$nHome = Join-Path $env:LOCALAPPDATA 'Noticer'
+$nHome = Join-Path $env:USERPROFILE 'Noticer'
+$oldHome = Join-Path $env:LOCALAPPDATA 'Noticer'
 
 $task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
 Write-Host 'This will remove:'
@@ -22,6 +23,7 @@ if (Test-Path -LiteralPath $nHome) {
     if ($KeepLedger) { Write-Host ('  2) Everything in ' + $nHome + ' except ledger.jsonl and ledger.html') }
     else { Write-Host ('  2) The folder ' + $nHome + ' (scripts, settings, encrypted key, ledger, log)') }
 } else { Write-Host '  2) (no Noticer folder found)' }
+if (Test-Path -LiteralPath $oldHome) { Write-Host ('  3) The older Noticer folder ' + $oldHome) }
 
 if (-not $Yes) {
     $a = Read-Host 'Type YES to remove, or press Enter to stop'
@@ -39,4 +41,5 @@ if (Test-Path -LiteralPath $nHome) {
         Remove-Item -LiteralPath $nHome -Recurse -Force
     }
 }
+if (Test-Path -LiteralPath $oldHome) { Remove-Item -LiteralPath $oldHome -Recurse -Force }
 Write-Host 'Removed.'

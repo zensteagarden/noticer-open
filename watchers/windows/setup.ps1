@@ -15,8 +15,8 @@
 #   setup.ps1 -UpdateTask     Change only what the scheduled task runs (PowerShell directly).
 #
 # What install adds (and uninstall.ps1 removes):
-#   %LOCALAPPDATA%\Noticer\watcher\   a copy of these scripts
-#   %LOCALAPPDATA%\Noticer\           config.json (API key encrypted for this Windows user),
+#   %USERPROFILE%\Noticer\watcher\    a copy of these scripts
+#   %USERPROFILE%\Noticer\            config.json (API key encrypted for this Windows user),
 #                                     state.json, ledger.jsonl, ledger.html, watcher.log
 #   Task Scheduler: one task, "Noticer Watcher", runs the watchers every N minutes with no window.
 
