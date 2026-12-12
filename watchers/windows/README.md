@@ -36,7 +36,7 @@ Nothing until you type YES at the end of setup. Then:
 
 - `%LOCALAPPDATA%\Noticer\watcher\` a copy of these scripts
 - `%LOCALAPPDATA%\Noticer\` `config.json` (your API key encrypted for your Windows user with DPAPI),
-  `state.json`, `ledger.jsonl`, `ledger.html`, `watcher.log`
+  `state.json`, `ledger.jsonl`, `ledger.html`, `watcher.log`, and `last-run.txt` and `last-exit.txt` (a record of the last run, for troubleshooting)
 - one scheduled task, `Noticer Watcher`, that runs `hidden.vbs` every 15 or 60 minutes while you
   are signed in, with no window
 

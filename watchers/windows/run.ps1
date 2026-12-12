@@ -24,6 +24,21 @@ try {
 }
 
 $watcherDir = Join-Path $PSScriptRoot 'watchers'
+
+# Every normal run keeps a full record of its last run, with the time each step took, in
+# %LOCALAPPDATA%\Noticer\last-run.txt. It is overwritten each run and never leaves the PC.
+$runStart = [DateTime]::UtcNow
+$traceOn = $false
+if (-not $DryRun) {
+    try { Start-Transcript -Path (Join-Path (Get-NoticerHome) 'last-run.txt') -Force | Out-Null; $traceOn = $true } catch { }
+}
+function Write-NoticerStep {
+    param([string]$Text)
+    if ($DryRun) { return }
+    $secs = ([DateTime]::UtcNow - $script:runStart).TotalSeconds.ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)
+    Write-Host ($secs + 's ' + $Text)
+}
+Write-NoticerStep 'start'
 $names = @('disk-space', 'scheduled-tasks', 'git-repos')
 
 function Get-DryRunConfig {
@@ -54,6 +69,7 @@ try {
 }
 if (-not $gotMutex) {
     Write-Output 'Another Noticer run is still going. Skipping this one.'
+    if ($traceOn) { try { Stop-Transcript | Out-Null } catch { } }
     exit 0
 }
 
@@ -66,6 +82,7 @@ try {
         }
         $config = Get-DryRunConfig
     }
+    Write-NoticerStep 'settings read'
 
     Set-NoticerSalt -Salt ([string](Get-NoticerProp -Object $config -Name 'fingerprint_salt' -Default ''))
     $state = $null
@@ -78,6 +95,7 @@ try {
             foreach ($p in $s.PSObject.Properties) { $subjects[$p.Name] = $p.Value }
         }
     }
+    Write-NoticerStep ('state read: ' + $subjects.Count + ' subjects')
     $previousFacts = @{}
     foreach ($k in $subjects.Keys) {
         # Compare against the facts the intake last received, so a change that failed to send is not lost.
@@ -90,6 +108,8 @@ try {
     foreach ($name in $names) {
         $settings = Get-NoticerProp -Object (Get-NoticerProp -Object $config -Name 'watchers') -Name $name
         if ($null -eq $settings -or -not [bool](Get-NoticerProp -Object $settings -Name 'enabled' -Default $true)) { continue }
+        $watchStart = [DateTime]::UtcNow
+        $before = $observations.Count
         try {
             $manifest = Read-NoticerJsonFile -Path (Join-Path $watcherDir ($name + '.json'))
             . (Join-Path $watcherDir ($name + '.ps1'))
@@ -101,8 +121,9 @@ try {
             }
         } catch {
             $msg = $name + ' failed: ' + $_.Exception.Message
-            if ($DryRun) { Write-Warning $msg } else { Write-NoticerLog -Message $msg }
+            if ($DryRun) { Write-Warning $msg } else { Write-NoticerStep $msg; Write-NoticerLog -Message $msg }
         }
+        Write-NoticerStep ($name + ': ' + ($observations.Count - $before) + ' checks in ' + ([DateTime]::UtcNow - $watchStart).TotalSeconds.ToString('0.0', [Globalization.CultureInfo]::InvariantCulture) + 's')
     }
 
     if ($DryRun) {
@@ -176,7 +197,9 @@ try {
                 $newState.last_error = $row.note
                 if ($prevError -ne $row.note) { Add-NoticerLedgerRow -Row $row }
             } else {
+                $sendStart = [DateTime]::UtcNow
                 $res = Send-NoticerClaim -Url $url -ApiKey $apiKey -Body $o.body
+                Write-NoticerStep ('sent ' + $o.label + ': status ' + $res.status + ' in ' + ([DateTime]::UtcNow - $sendStart).TotalSeconds.ToString('0.0', [Globalization.CultureInfo]::InvariantCulture) + 's')
                 if ($res.ok) {
                     $d = $res.data
                     $v = ([string](Get-NoticerProp -Object $d -Name 'verdict' -Default 'INCONCLUSIVE')).ToUpperInvariant()
@@ -205,11 +228,20 @@ try {
 
     $stateOut = [ordered]@{ updated_at = $now.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture); subjects = $subjects }
     Write-NoticerJsonFile -Path (Get-NoticerStatePath) -Value $stateOut
+    Write-NoticerStep 'state written'
     [void](Write-NoticerLedgerHtml)
+    Write-NoticerStep 'ledger page written. Done.'
 } catch {
-    if (-not $DryRun) { Write-NoticerLog -Message ('Run failed: ' + $_.Exception.Message) }
+    if (-not $DryRun) {
+        Write-NoticerStep ('Run failed: ' + $_.Exception.Message)
+        Write-Host ($_ | Out-String)
+        Write-Host ([string]$_.ScriptStackTrace)
+        try { Write-NoticerLog -Message ('Run failed: ' + $_.Exception.Message) } catch { }
+    }
     throw
 } finally {
-    if ($gotMutex) { $mutex.ReleaseMutex() }
+    if ($gotMutex) { try { $mutex.ReleaseMutex() } catch { } }
     $mutex.Dispose()
+    if ($traceOn) { try { Stop-Transcript | Out-Null } catch { } }
 }
+exit 0
