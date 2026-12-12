@@ -12,6 +12,7 @@
 #                             Windows prompt, so no one else sees it.
 #   setup.ps1 -UpdateFiles    Replace only the installed scripts with these ones. Keeps the
 #                             settings, key, ledger and scheduled task as they are.
+#   setup.ps1 -UpdateTask     Change only what the scheduled task runs (PowerShell directly).
 #
 # What install adds (and uninstall.ps1 removes):
 #   %LOCALAPPDATA%\Noticer\watcher\   a copy of these scripts
@@ -31,7 +32,8 @@ param(
     [int]$SendEveryMinutes = 60,
     [string]$IntakeUrl,
     [switch]$Install,
-    [switch]$UpdateFiles
+    [switch]$UpdateFiles,
+    [switch]$UpdateTask
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,6 +47,19 @@ if ($UpdateFiles) {
     if (-not (Test-Path -LiteralPath (Get-NoticerConfigPath))) { Write-Output 'No install found. Run setup.ps1 first.'; exit 2 }
     foreach ($rel in (Copy-NoticerProgramFiles -Source $PSScriptRoot -Destination $dest)) { Write-Output ('Updated ' + $rel) }
     Write-Output 'Script files updated. Settings, key, ledger and the scheduled task were not touched.'
+    exit 0
+}
+
+# -UpdateTask: change only what the existing scheduled task runs. Its schedule, settings and
+# account stay as they are, and so do the key, settings, state and ledger.
+if ($UpdateTask) {
+    $existing = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
+    if ($null -eq $existing) { Write-Output 'No Noticer Watcher task found. Run setup.ps1 first.'; exit 2 }
+    $run = New-NoticerRunAction -InstallDir (Join-Path (Get-NoticerHome) 'watcher')
+    Set-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $run.action | Out-Null
+    $a = (Get-ScheduledTask -TaskName $TaskName -TaskPath '\').Actions[0]
+    Write-Output ('Task now runs: ' + $a.Execute + ' ' + $a.Arguments)
+    Write-Output ('That is ' + $run.how + '. Its schedule, key, settings and ledger were not touched.')
     exit 0
 }
 
@@ -273,8 +288,8 @@ $config = [ordered]@{
 Write-NoticerJsonFile -Path (Get-NoticerConfigPath) -Value $config
 
 # 3) The scheduled task.
-$vbs = Join-Path $installDir 'hidden.vbs'
-$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument ('//B //NoLogo "' + $vbs + '"')
+$run = New-NoticerRunAction -InstallDir $installDir
+$action = $run.action
 # A daily trigger that repeats every N minutes for a full day. This pattern works on every
 # Windows 10 build; a one-time trigger with no end date does not behave the same on all builds.
 $trigger = New-ScheduledTaskTrigger -Daily -At ([DateTime]::Today)
@@ -288,6 +303,7 @@ $check = Get-ScheduledTask -TaskName $TaskName -TaskPath '\'
 $rep = $check.Triggers[0].Repetition
 Write-Host ''
 Write-Host ('Installed. Task "' + $TaskName + '" repeats every ' + $rep.Interval + ' for ' + $rep.Duration + ', starting again each day.') -ForegroundColor Green
+Write-Host ('It runs with ' + $run.how + '.')
 Write-Host ('Your ledger: ' + (Get-NoticerLedgerHtmlPath))
 
 # First run now, so the ledger has rows straight away.

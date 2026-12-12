@@ -36,9 +36,9 @@ Nothing until you type YES at the end of setup. Then:
 
 - `%LOCALAPPDATA%\Noticer\watcher\` a copy of these scripts
 - `%LOCALAPPDATA%\Noticer\` `config.json` (your API key encrypted for your Windows user with DPAPI),
-  `state.json`, `ledger.jsonl`, `ledger.html`, `watcher.log`, and `last-run.txt` and `last-exit.txt` (a record of the last run, for troubleshooting)
-- one scheduled task, `Noticer Watcher`, that runs `hidden.vbs` every 15 or 60 minutes while you
-  are signed in, with no window
+  `state.json`, `ledger.jsonl`, `ledger.html`, `watcher.log`, and `last-run.txt` (a record of the last run, for troubleshooting)
+- one scheduled task, `Noticer Watcher`, that runs `run.ps1` in PowerShell every 15 or 60 minutes while you
+  are signed in, with no window (on older Windows builds a window may show for a moment)
 
 `uninstall.ps1` removes all of it.
 
@@ -59,6 +59,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
 
 # Update an install to these scripts. Keeps settings, key, ledger and the scheduled task.
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -UpdateFiles
+
+# Point the existing scheduled task at run.ps1 directly. Changes nothing else.
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -UpdateTask
 
 # Remove everything.
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Noticer\watcher\uninstall.ps1"

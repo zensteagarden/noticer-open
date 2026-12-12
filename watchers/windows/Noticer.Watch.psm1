@@ -316,7 +316,7 @@ function Copy-NoticerProgramFiles {
         [Parameter(Mandatory = $true)][string]$Source,
         [Parameter(Mandatory = $true)][string]$Destination
     )
-    $files = @('Noticer.Watch.psm1', 'run.ps1', 'hidden.vbs', 'uninstall.ps1', 'README.md')
+    $files = @('Noticer.Watch.psm1', 'run.ps1', 'uninstall.ps1', 'README.md')
     $srcWatchers = Join-Path $Source 'watchers'
     if (-not (Test-Path -LiteralPath $srcWatchers -PathType Container)) { throw ('The watchers folder is missing next to setup.ps1: ' + $srcWatchers) }
     foreach ($f in @(Get-ChildItem -LiteralPath $srcWatchers -File | Where-Object { $_.Extension -eq '.ps1' -or $_.Extension -eq '.json' })) {
@@ -332,6 +332,30 @@ function Copy-NoticerProgramFiles {
     }
     if ($missing.Count -gt 0) { throw ('These files did not copy: ' + ($missing -join ', ')) }
     return $files
+}
+
+function New-NoticerRunAction {
+    # The scheduled task's action: PowerShell runs run.ps1 directly, with no script host in
+    # between. Where this Windows can run a console program with no window at all
+    # (conhost --headless), that is used so nothing flashes on screen. It is tested first:
+    # it must hand back the exit code of what it ran, or it is not used.
+    param([Parameter(Mandatory = $true)][string]$InstallDir)
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $psArgs = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $InstallDir 'run.ps1') + '"'
+    $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+    $headless = $false
+    if (Test-Path -LiteralPath $conhost) {
+        try {
+            $p = Start-Process -FilePath $conhost -ArgumentList ('--headless "' + $ps + '" -NoProfile -NonInteractive -Command exit 7') -WindowStyle Hidden -PassThru
+            if ($p.WaitForExit(20000)) { $headless = ($p.ExitCode -eq 7) } else { try { $p.Kill() } catch { } }
+        } catch { $headless = $false }
+    }
+    if ($headless) {
+        $action = New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "' + $ps + '" ' + $psArgs) -WorkingDirectory $InstallDir
+        return @{ action = $action; how = 'conhost --headless, no window' }
+    }
+    $action = New-ScheduledTaskAction -Execute $ps -Argument $psArgs -WorkingDirectory $InstallDir
+    return @{ action = $action; how = 'PowerShell with a hidden window (it may show for a moment)' }
 }
 
 function Write-NoticerLog {
