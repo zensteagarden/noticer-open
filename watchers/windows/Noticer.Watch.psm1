@@ -54,7 +54,7 @@ function Remove-NoticerPrivateBits {
     $t = [regex]::Replace($Text, 'S-1-\d+(-\d+)+', ' ')
     $t = [regex]::Replace($t, '\{?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}?', ' ')
     if ($env:USERNAME -and $env:USERNAME.Length -ge 3) {
-        $t = [regex]::Replace($t, [regex]::Escape($env:USERNAME), ' ', 'IgnoreCase')
+        $t = [regex]::Replace($t, '(?<![\p{L}\p{N}])' + [regex]::Escape($env:USERNAME) + '(?![\p{L}\p{N}])', ' ', 'IgnoreCase')
     }
     return $t
 }
@@ -216,6 +216,7 @@ function Find-NoticerGitRepos {
 # ---------------------------------------------------------------- git (read only)
 
 $script:NoticerGitExe = $null
+$script:NoticerOwnSsh = $null
 
 function Get-NoticerGitExe {
     # Finds git.exe once. Returns $null when git is not installed or not on PATH.
@@ -257,7 +258,13 @@ function Invoke-NoticerGit {
     $psi.RedirectStandardInput = $true
     $psi.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
     $psi.EnvironmentVariables['GCM_INTERACTIVE'] = 'never'
-    if (-not $psi.EnvironmentVariables['GIT_SSH_COMMAND']) {
+    if ($null -eq $script:NoticerOwnSsh) {
+        # Respect the owner's own SSH setup (GIT_SSH, core.sshCommand, PuTTY, Windows OpenSSH).
+        $configured = ''
+        try { $configured = [string](& $exe config --get core.sshCommand 2>$null) } catch { }
+        $script:NoticerOwnSsh = [bool]($env:GIT_SSH -or $env:GIT_SSH_COMMAND -or $configured)
+    }
+    if (-not $script:NoticerOwnSsh) {
         $psi.EnvironmentVariables['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes -o ConnectTimeout=15'
     }
     $proc = New-Object System.Diagnostics.Process
@@ -419,7 +426,7 @@ function Write-NoticerLedgerHtml {
         [void]$body.Append('<div class="found"><b>Found:</b> ' + (ConvertTo-NoticerHtml $found) + '</div>')
         if ($note) { [void]$body.Append('<div class="note">' + (ConvertTo-NoticerHtml $note) + '</div>') }
         if ($link) { [void]$body.Append('<div class="link">' + $link + '</div>') }
-        elseif ([string](Get-NoticerProp -Object $r -Name 'verdict_from' -Default '') -ne 'intake') { [void]$body.Append('<div class="note">No receipt. The intake did not check this one.</div>') }
+        elseif (([string](Get-NoticerProp -Object $r -Name 'verdict_from' -Default '')).StartsWith('local') { [void]$body.Append('<div class="note">No receipt. The intake did not check this one.</div>') }
         [void]$body.Append('</li>')
     }
     if ($rows.Count -eq 0) { [void]$body.Append('<li class="empty">No checks yet.</li>') }

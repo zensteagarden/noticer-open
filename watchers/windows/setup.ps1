@@ -238,7 +238,12 @@ foreach ($f in @('Noticer.Watch.psm1', 'run.ps1', 'hidden.vbs', 'uninstall.ps1',
 Copy-Item -Path (Join-Path $PSScriptRoot 'watchers\*') -Destination (Join-Path $installDir 'watchers') -Force
 
 # 2) Settings.
-$salt = New-NoticerSalt
+# Keep the secret from an earlier setup so fingerprints stay the same after a reinstall.
+$salt = ''
+$oldConfig = $null
+try { $oldConfig = Read-NoticerJsonFile -Path (Get-NoticerConfigPath) } catch { }
+if ($null -ne $oldConfig) { $salt = [string](Get-NoticerProp -Object $oldConfig -Name 'fingerprint_salt' -Default '') }
+if (-not $salt) { $salt = New-NoticerSalt }
 Set-NoticerSalt -Salt $salt
 $config = [ordered]@{
     version            = '0.1'
