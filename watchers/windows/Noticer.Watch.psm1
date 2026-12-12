@@ -319,7 +319,7 @@ function Copy-NoticerProgramFiles {
         [Parameter(Mandatory = $true)][string]$Source,
         [Parameter(Mandatory = $true)][string]$Destination
     )
-    $files = @('Noticer.Watch.psm1', 'run.ps1', 'uninstall.ps1', 'README.md')
+    $files = @('Noticer.Watch.psm1', 'run.ps1', 'uninstall.ps1', 'README.md', 'NoticerLauncher.cs')
     $srcWatchers = Join-Path $Source 'watchers'
     if (-not (Test-Path -LiteralPath $srcWatchers -PathType Container)) { throw ('The watchers folder is missing next to setup.ps1: ' + $srcWatchers) }
     foreach ($f in @(Get-ChildItem -LiteralPath $srcWatchers -File | Where-Object { $_.Extension -eq '.ps1' -or $_.Extension -eq '.json' })) {
@@ -338,13 +338,39 @@ function Copy-NoticerProgramFiles {
 }
 
 function New-NoticerRunAction {
-    # The scheduled task's action: PowerShell runs run.ps1 directly, with no script host in
-    # between. Where this Windows can run a console program with no window at all
-    # (conhost --headless), that is used so nothing flashes on screen. It is tested first:
-    # it must hand back the exit code of what it ran, or it is not used.
+    # The scheduled task's action. Three ways, tried in this order, each tested first: it must
+    # hand back the exit code of what it ran (7 in the test), or it is not used.
+    #   1) NoticerLauncher.exe, built here from NoticerLauncher.cs with the C# compiler that
+    #      ships with Windows. It has no window and starts PowerShell with no window: silent.
+    #   2) conhost --headless, where this Windows supports it: silent.
+    #   3) PowerShell with a hidden window: works everywhere, but may flash for a moment.
     param([Parameter(Mandatory = $true)][string]$InstallDir)
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $psArgs = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $InstallDir 'run.ps1') + '"'
+
+    $launcherNote = ''
+    $src = Join-Path $InstallDir 'NoticerLauncher.cs'
+    $exe = Join-Path $InstallDir 'NoticerLauncher.exe'
+    if (Test-Path -LiteralPath $src) {
+        try {
+            if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe -Force }
+            Add-Type -TypeDefinition ([System.IO.File]::ReadAllText($src)) -Language CSharp -OutputAssembly $exe -OutputType WindowsApplication -ErrorAction Stop
+            $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -PassThru
+            if ($p.WaitForExit(20000)) {
+                if ($p.ExitCode -eq 7) {
+                    $action = New-ScheduledTaskAction -Execute $exe -WorkingDirectory $InstallDir
+                    return @{ action = $action; how = 'NoticerLauncher.exe, no window' }
+                }
+                $launcherNote = ' (the launcher test gave ' + $p.ExitCode + ', not 7)'
+            } else {
+                try { $p.Kill() } catch { }
+                $launcherNote = ' (the launcher test did not finish)'
+            }
+        } catch {
+            $launcherNote = ' (the launcher could not be built or started: ' + $_.Exception.Message + ')'
+        }
+    }
+
     $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
     $headless = $false
     if (Test-Path -LiteralPath $conhost) {
@@ -355,10 +381,10 @@ function New-NoticerRunAction {
     }
     if ($headless) {
         $action = New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "' + $ps + '" ' + $psArgs) -WorkingDirectory $InstallDir
-        return @{ action = $action; how = 'conhost --headless, no window' }
+        return @{ action = $action; how = 'conhost --headless, no window' + $launcherNote }
     }
     $action = New-ScheduledTaskAction -Execute $ps -Argument $psArgs -WorkingDirectory $InstallDir
-    return @{ action = $action; how = 'PowerShell with a hidden window (it may show for a moment)' }
+    return @{ action = $action; how = 'PowerShell with a hidden window (it may show for a moment)' + $launcherNote }
 }
 
 function Write-NoticerLog {

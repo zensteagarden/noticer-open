@@ -12,7 +12,7 @@
 #                             Windows prompt, so no one else sees it.
 #   setup.ps1 -UpdateFiles    Replace only the installed scripts with these ones. Keeps the
 #                             settings, key, ledger and scheduled task as they are.
-#   setup.ps1 -UpdateTask     Change only what the scheduled task runs (PowerShell directly).
+#   setup.ps1 -UpdateTask     Rebuild the silent launcher and change only what the task runs.
 #
 # What install adds (and uninstall.ps1 removes):
 #   %USERPROFILE%\Noticer\watcher\    a copy of these scripts

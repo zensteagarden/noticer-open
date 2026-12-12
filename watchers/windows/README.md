@@ -37,8 +37,12 @@ Nothing until you type YES at the end of setup. Then:
 - `%USERPROFILE%\Noticer\watcher\` a copy of these scripts
 - `%USERPROFILE%\Noticer\` `config.json` (your API key encrypted for your Windows user with DPAPI),
   `state.json`, `ledger.jsonl`, `ledger.html`, `watcher.log`, and `last-run.txt` (a record of the last run, for troubleshooting)
-- one scheduled task, `Noticer Watcher`, that runs `run.ps1` in PowerShell every 15 or 60 minutes while you
-  are signed in, with no window (on older Windows builds a window may show for a moment)
+- `%USERPROFILE%\Noticer\watcher\NoticerLauncher.exe`, a tiny program with no window that setup builds
+  on your PC from `NoticerLauncher.cs` (about 40 lines, in this folder) with the C# compiler that ships
+  with Windows. It only starts PowerShell on `run.ps1` with no window and hands back its exit code.
+- one scheduled task, `Noticer Watcher`, that runs `run.ps1` through that launcher every 15 or 60 minutes
+  while you are signed in, with no window. If the launcher cannot be built or fails its test, setup
+  falls back to PowerShell with a hidden window, which may show for a moment
 
 `uninstall.ps1` removes all of it.
 
@@ -60,7 +64,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
 # Update an install to these scripts. Keeps settings, key, ledger and the scheduled task.
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -UpdateFiles
 
-# Point the existing scheduled task at run.ps1 directly. Changes nothing else.
+# Rebuild the launcher and point the existing scheduled task at it. Changes nothing else.
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -UpdateTask
 
 # Remove everything.
