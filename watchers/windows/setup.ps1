@@ -10,6 +10,8 @@
 #                             Use these answers without asking. -Install is the yes to add the
 #                             files and the scheduled task. The API key is still asked for in a
 #                             Windows prompt, so no one else sees it.
+#   setup.ps1 -UpdateFiles    Replace only the installed scripts with these ones. Keeps the
+#                             settings, key, ledger and scheduled task as they are.
 #
 # What install adds (and uninstall.ps1 removes):
 #   %LOCALAPPDATA%\Noticer\watcher\   a copy of these scripts
@@ -28,12 +30,24 @@ param(
     [int]$IntervalMinutes = 0,
     [int]$SendEveryMinutes = 60,
     [string]$IntakeUrl,
-    [switch]$Install
+    [switch]$Install,
+    [switch]$UpdateFiles
 )
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Noticer.Watch.psm1') -Force -DisableNameChecking
 $TaskName = 'Noticer Watcher'
+
+# -UpdateFiles: replace only the installed scripts with the ones next to this file. Settings,
+# the encrypted key, state, ledger and the scheduled task are left exactly as they are.
+if ($UpdateFiles) {
+    $dest = Join-Path (Get-NoticerHome) 'watcher'
+    if (-not (Test-Path -LiteralPath (Get-NoticerConfigPath))) { Write-Output 'No install found. Run setup.ps1 first.'; exit 2 }
+    foreach ($rel in (Copy-NoticerProgramFiles -Source $PSScriptRoot -Destination $dest)) { Write-Output ('Updated ' + $rel) }
+    Write-Output 'Script files updated. Settings, key, ledger and the scheduled task were not touched.'
+    exit 0
+}
+
 $interactive = [Environment]::UserInteractive -and -not $Install
 
 # powershell -File passes every value as text: turn '$false' into false and 'a,b' into two items.
@@ -230,12 +244,8 @@ try {
 if (-not $validKey) { Write-Host 'That does not look like a Noticer API key (nk_ and 48 letters or digits). Stopped. Nothing was changed.'; exit 1 }
 $protected = ConvertFrom-SecureString -SecureString $cred.Password
 
-# 1) Copy the scripts.
-New-Item -ItemType Directory -Path (Join-Path $installDir 'watchers') -Force | Out-Null
-foreach ($f in @('Noticer.Watch.psm1', 'run.ps1', 'hidden.vbs', 'uninstall.ps1', 'README.md')) {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination (Join-Path $installDir $f) -Force
-}
-Copy-Item -Path (Join-Path $PSScriptRoot 'watchers\*') -Destination (Join-Path $installDir 'watchers') -Force
+# 1) Copy the scripts, and check that every one arrived.
+[void](Copy-NoticerProgramFiles -Source $PSScriptRoot -Destination $installDir)
 
 # 2) Settings.
 # Keep the secret from an earlier setup so fingerprints stay the same after a reinstall.

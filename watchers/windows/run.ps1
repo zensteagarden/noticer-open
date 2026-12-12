@@ -13,7 +13,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'Noticer.Watch.psm1') -Force -DisableNameChecking
+try {
+    Import-Module (Join-Path $PSScriptRoot 'Noticer.Watch.psm1') -Force -DisableNameChecking
+} catch {
+    # The module writes the log, so a failure here is written by hand, then the run stops.
+    $logDir = Join-Path $env:LOCALAPPDATA 'Noticer'
+    if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
+    [System.IO.File]::AppendAllText((Join-Path $logDir 'watcher.log'), ([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture) + ' Run failed to start: ' + $_.Exception.Message + "`r`n"))
+    exit 1
+}
 
 $watcherDir = Join-Path $PSScriptRoot 'watchers'
 $names = @('disk-space', 'scheduled-tasks', 'git-repos')

@@ -309,6 +309,31 @@ function Get-NoticerApiKey {
     }
 }
 
+function Copy-NoticerProgramFiles {
+    # Copies the watcher scripts (never settings, state, ledger or the key) from Source to
+    # Destination, then checks every file arrived with the same size. Throws if any did not.
+    param(
+        [Parameter(Mandatory = $true)][string]$Source,
+        [Parameter(Mandatory = $true)][string]$Destination
+    )
+    $files = @('Noticer.Watch.psm1', 'run.ps1', 'hidden.vbs', 'uninstall.ps1', 'README.md')
+    $srcWatchers = Join-Path $Source 'watchers'
+    if (-not (Test-Path -LiteralPath $srcWatchers -PathType Container)) { throw ('The watchers folder is missing next to setup.ps1: ' + $srcWatchers) }
+    foreach ($f in @(Get-ChildItem -LiteralPath $srcWatchers -File | Where-Object { $_.Extension -eq '.ps1' -or $_.Extension -eq '.json' })) {
+        $files += ('watchers\' + $f.Name)
+    }
+    New-Item -ItemType Directory -Path (Join-Path $Destination 'watchers') -Force | Out-Null
+    $missing = @()
+    foreach ($rel in $files) {
+        $from = Join-Path $Source $rel
+        $to = Join-Path $Destination $rel
+        Copy-Item -LiteralPath $from -Destination $to -Force -ErrorAction Stop
+        if (-not (Test-Path -LiteralPath $to -PathType Leaf) -or (Get-Item -LiteralPath $to).Length -ne (Get-Item -LiteralPath $from).Length) { $missing += $rel }
+    }
+    if ($missing.Count -gt 0) { throw ('These files did not copy: ' + ($missing -join ', ')) }
+    return $files
+}
+
 function Write-NoticerLog {
     param([Parameter(Mandatory = $true)][string]$Message)
     $path = Get-NoticerLogPath

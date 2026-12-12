@@ -57,6 +57,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -ScanOnly
 # Set up: short questions one at a time, then a YES before anything is added.
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
 
+# Update an install to these scripts. Keeps settings, key, ledger and the scheduled task.
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -UpdateFiles
+
 # Remove everything.
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Noticer\watcher\uninstall.ps1"
 ```
